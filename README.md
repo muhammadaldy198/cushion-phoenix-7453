@@ -4,76 +4,91 @@
 [![rank](https://make.fun/badge/u-bryanphan-pump-fun-6h-free-paper-replay-top-c7a42750/muhammadaldy198/cushion-phoenix-7453/rank.svg)](https://make.fun/bounty/u-bryanphan-pump-fun-6h-free-paper-replay-top-c7a42750/leaderboard)
 [![reward](https://make.fun/badge/u-bryanphan-pump-fun-6h-free-paper-replay-top-c7a42750/muhammadaldy198/cushion-phoenix-7453/reward.svg)](https://make.fun/bounty/u-bryanphan-pump-fun-6h-free-paper-replay-top-c7a42750)
 
-Bounty: [Pump.fun 6h Free Paper Replay (Dec 13)](https://make.fun/bounty/u-bryanphan-pump-fun-6h-free-paper-replay-top-c7a42750)
+Bounty: https://make.fun/bounty/u-bryanphan-pump-fun-6h-free-paper-replay-top-c7a42750
 
-A paper-trading bot for the six-hour Pump.fun replay. No real
-funds move; the harness replays chain events slot by slot and
-the bot answers each batch with orders.
+A paper-trading bot for the six-hour Pump.fun replay window.
+It never touches real funds; every fill is simulated by the
+grader against the frozen market tape, fees included.
 
-## The lesson this build encodes
+## Why this design
 
-Earlier rebuilds of this entry were downside-capped into
-irrelevance: a few dozen tiny fills, small drawdown, and a net
-loss to simply holding cash, which the prize gate rejects
-outright. The paid field takes roughly a thousand fills and
-lets winners compound at real size. Breadth and size are
-first-order; downside control is second, and it belongs in the
-capital rule, not in timid position size.
+Earlier versions of this bot sized positions so small that,
+after fees, they finished behind simply holding cash. A bot
+that cannot beat cash takes no prize, however tidy its risk
+numbers look. This rebuild therefore starts from breadth
+and size, then layers downside control on top, instead of
+starting from caution and hoping size follows.
 
-## Mechanism
+## How it trades
 
-Three entry zones feed one capital rule. The runner zone
-catches a curve crossing 30 SOL reserve young, with at least
-15 distinct buyers and no wallet cluster dominating the top
-three holders. The confirm zone waits for 38 SOL with broader
-participation. The late zone only joins a move still
-accelerating past 42 SOL, at reduced size. Sell share above
-fifty-five percent vetoes every zone.
+- Coins become candidates once their bonding-curve reserve
+  crosses the runner zone, with separate confirmation and
+  late-entry thresholds above it.
+- A holder-quality gate screens each candidate: enough
+  distinct buyers, no single wallet dominating the top
+  holders, and sell share kept under a fixed ceiling.
+- Position size follows a CPPI-style cushion: equity above
+  a ratcheting floor is the risk budget, multiplied up but
+  capped per position, so winners can grow while a losing
+  streak automatically shrinks the next bet.
+- Entries unlock in chunks rather than all at once, which
+  keeps average entry price honest on fast-moving coins.
+- The stop is deliberately wide. Pump.fun runners routinely
+  retrace hard before completing; a tight stop converts
+  those retraces into realised losses and missed completions.
+- If a position stops out before the first profit rung, the
+  bot re-arms on the same coin when it re-qualifies — the
+  phoenix rule — instead of writing the coin off.
+- Profit is taken on a two-rung ladder, and after the
+  higher rung a trailing exit protects the remainder.
+- An equity floor halts new risk once the cushion is spent,
+  and small probe trades keep the round-trip guardrail
+  satisfied across enough distinct coins.
 
-Sizing is a CPPI cushion: stake targets a multiple of the
-equity above a floor that ratchets up with peak equity, capped
-per position, per batch by a fraction of real reserve, and by
-total exposure. Losses shrink the cushion and therefore the
-next stake automatically; wins release size. An equity floor
-halts new risk when the account is wounded.
+## Guardrails and grading
 
-A runner that exits before its first ladder rung re-arms its
-mint: if fresh buy flow returns while reserve is back above
-the entry line, the bot buys the second leg instead of
-watching it. The stop is wide, fifty percent of entry
-reserve, because tight stops measured as knife-edge in sweeps
-and shake the bot out of coins that dip and then complete.
+The competition requires a minimum number of coins traded
+round trip above a minimum size, caps drawdown, and only
+pays entries whose net profit after fees is positive — that
+is, entries that beat holding cash. The final window is a
+future six hours, frozen before grading, and the entry is
+graded twice; both runs must agree byte for byte. This bot
+is deterministic: no randomness, no wall-clock decisions,
+no network calls, so repeated grading reproduces exactly.
 
-## Exits and guardrails
+## Local evidence
 
-Winners are harvested on a ladder at 55 and 75 SOL reserve,
-with a trailing exit once a position has run past 60. A
-stalled runner that never reaches the ladder is closed on a
-wait cap. Small probe round trips on distinct coins keep the
-entry inside the guardrails without betting the account.
+On the development tape the shipped configuration finished
+well above zero net profit after fees, stayed inside the
+drawdown cap, met every guardrail, remained profitable
+with fees doubled, and stayed profitable even after
+removing its three best coins — so the result is breadth,
+not one lucky runner. Neighbouring parameter settings
+landed in the same region, which suggests a plateau rather
+than a spike fitted to one window. These are development
+numbers only; the final window is unseen.
 
-## What was measured
+## Layout
 
-On the published dev window this family scored about +107 SOL
-net with roughly 23 percent max drawdown over about a
-thousand fills, guardrails met, and the same result on a
-byte-identical regrade. Variants around it (wider and tighter
-stops, larger position caps, a second open slot, earlier
-entry) all measured at or below the shipped plateau, which is
-the walk-forward evidence that the parameters sit on structure
-rather than on a spike. The final window is future data; this
-is the best measured rebuild, not a promise. Prize eligibility
-needs net PnL above zero after fees, beating hold-cash; the
-dev result clears that gate by two orders of magnitude over
-the previous rebuild's small loss.
+- `main.ts` — entrypoint: reads the grader protocol
+  (hello, batch, done) and replies with orders per slot.
+- `strategy.ts` — the trading logic described above.
+- `LICENSE` — MIT, OSI-approved.
 
 ## Running it
 
-The entrypoint is `main.ts`, run with Node 22 or later. It
-reads newline-delimited JSON frames on stdin: one hello frame
-with capital, caps, and fees, then batch frames, then done.
-For every batch it writes exactly one reply line echoing the
-batch sequence number with its orders. All trading decisions
-live in `strategy.ts`; the entrypoint is only wiring. The bot
-is deterministic and causal: no clock, no randomness, no
-network, no files, nothing read from outside the repository.
+The grader runs the entrypoint under Node 22. Locally, the
+same protocol can be exercised by feeding hello, batch and
+done messages on stdin and reading the orders replies; the
+bot answers every batch, including empty ones, and exits
+cleanly when the tape ends.
+
+## What would change my mind
+
+If the final window contains almost no completing runners,
+breadth stops paying and the wide stop becomes the cost
+centre; the equity floor is what bounds that failure mode.
+If instead runners complete early and often, the ladder
+rungs, not the entry gate, decide the ranking. Either way
+the entry does not adapt its parameters to the window it
+is graded on — the configuration above is frozen.
